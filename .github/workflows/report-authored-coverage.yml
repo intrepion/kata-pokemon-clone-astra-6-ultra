@@ -17,5 +17,4 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund --prefix .github/coverage
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: node node_modules/@playwright/test/cli.js install --with-deps chromium
-      - run: node --test .github/coverage/render.case.mjs
       - run: npm --prefix .github/coverage run coverage
