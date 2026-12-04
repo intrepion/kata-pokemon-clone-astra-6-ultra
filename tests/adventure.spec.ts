@@ -212,3 +212,55 @@ test("mobile controls, navigation and battle actions fit without horizontal over
   await page.getByRole("button", { name: "Back to the adventure" }).click();
   await expect(page.locator(".battle-panel")).toHaveCount(0);
 });
+
+test("keyboard focus stays inside the backpack until the backdrop is dismissed", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate((key) => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    state.party[0].hp = 8;
+    state.inventory.potions = 1;
+    localStorage.setItem(key, JSON.stringify(state));
+  }, SAVE_KEY);
+  await page.reload();
+  await page.getByRole("button", { name: "Backpack" }).click();
+  const dialog = page.getByRole("dialog");
+  const close = dialog.getByRole("button", { name: "Close dialog" });
+  const potion = dialog.getByRole("button", { name: "Use one" });
+  await close.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(potion).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+
+  await potion.click();
+  const saved = await readSave(page);
+  expect(saved.party[0].hp).toBeGreaterThan(8);
+  expect(saved.inventory.potions).toBe(0);
+  await expect(potion).toBeDisabled();
+  await page.locator(".modal-backdrop").dispatchEvent("click");
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Backpack" })).toBeFocused();
+});
+
+test("sound toggles and unavailable fullscreen leaves the adventure usable", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Element.prototype, "requestFullscreen", {
+      configurable: true,
+      value: () => Promise.reject(new DOMException("Unavailable", "NotAllowedError")),
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable sound" }).click();
+  await expect(page.getByRole("button", { name: "Mute sound" })).toBeVisible();
+  await page.getByRole("button", { name: "Mute sound" }).click();
+  await expect(page.getByRole("button", { name: "Enable sound" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Expand game" }).click();
+  await expect(page.locator("#toast")).toContainText("Fullscreen isn’t available");
+  await page.getByRole("button", { name: "Backpack" }).click();
+  await page.getByRole("link", { name: "Pokémon Verdant home" }).focus();
+  await page.getByRole("link", { name: "Pokémon Verdant home" }).press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Explore", exact: true }).click();
+  await expect(page.locator("#world")).toBeFocused();
+});
