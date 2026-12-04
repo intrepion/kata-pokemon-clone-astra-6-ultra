@@ -19,7 +19,7 @@ try {
   if(result.status!==0)throw Error('Instrumented unit tests did not pass: '+(result.status??result.signal));
  };
  const rawCount=()=>fs.readdirSync(raw).length;
- run(['--import','.github/coverage/node-unit-coverage.mjs','--test','.github/coverage/render.case.mjs']);
+ run(['--import',new URL('./node-unit-coverage.mjs',import.meta.url).href,'--test','.github/coverage/render.case.mjs']);
  run([path.resolve('node_modules/vitest/vitest.mjs'),'run','--config=.github/coverage/vitest.config.mjs']);
  if(!rawCount())throw Error('No unit coverage was produced');
  const nUnit=rawCount();
