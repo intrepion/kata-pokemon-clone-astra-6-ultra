@@ -264,3 +264,97 @@ test("sound toggles and unavailable fullscreen leaves the adventure usable", asy
   await page.getByRole("button", { name: "Explore", exact: true }).click();
   await expect(page.locator("#world")).toBeFocused();
 });
+
+test("a decorated returning trainer can inspect a larger party and talk to Professor Fern", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(key => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    Object.assign(state.player, { x: 13, y: 11, steps: 18 });
+    const leader = state.party[0];
+    state.party = [
+      { ...leader, hp: 1 },
+      { ...leader, uid: "low", speciesId: "pidgey", hp: 12 },
+      { ...leader, uid: "healthy", speciesId: "eevee", hp: leader.maxHp },
+      { ...leader, uid: "fainted", speciesId: "pikachu", hp: 0 },
+    ];
+    state.collection = state.party.map((member: { speciesId: string }) => member.speciesId);
+    state.seen = [...state.collection, "charmander"];
+    localStorage.setItem(key, JSON.stringify(state));
+  }, SAVE_KEY);
+  await page.reload();
+  await expect(page.getByText("You’re a Meadow Explorer!")).toBeVisible();
+  await expect(page.locator(".hp-track .critical").first()).toBeVisible();
+  await page.getByRole("button", { name: /more in your team/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("Pikachu");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /Talk to Professor Fern/ }).click();
+  await expect(page.locator("#notice")).toContainText("A gentle approach");
+});
+
+test("disabled browser storage does not stop movement, and blocked terrain explains why it cannot be reached", async ({ page }) => {
+  await page.addInitScript((key) => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(name, value) {
+      if (name === key) throw new DOMException("Unavailable", "SecurityError");
+      return original.call(this, name, value);
+    };
+  }, SAVE_KEY);
+  await page.goto("/");
+  await expect(page.getByText("Playing without saving")).toBeVisible();
+  await page.keyboard.press("e");
+  await expect(page.locator("#toast")).toContainText("Get closer");
+  const world = page.locator("#world");
+  const bounds = await world.boundingBox();
+  await world.click({ position: { x: bounds!.width / 60, y: bounds!.height / 40 } });
+  await expect(page.locator("#toast")).toContainText("Try a patch of grass");
+  await page.keyboard.press("Control+d");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByText("Playing without saving")).toBeVisible();
+});
+
+test("exploring from inside tall grass starts a battle immediately and closing it restores canvas focus", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(key => {
+    const state = JSON.parse(localStorage.getItem(key)!);
+    Object.assign(state.player, { x: 5, y: 15, steps: 16 });
+    state.inventory = { pokeballs: 0, potions: 0 };
+    localStorage.setItem(key, JSON.stringify(state));
+  }, SAVE_KEY);
+  await page.reload();
+  await page.getByRole("button", { name: "Explore the grass" }).click();
+  const panel = page.getByRole("region", { name: "Wild Pokémon battle" });
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Throw Poké Ball/ })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: /Potion/ })).toBeDisabled();
+  await panel.getByRole("button", { name: "Switch" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Switching your partner uses a turn");
+  await page.keyboard.press("Escape");
+  await panel.getByRole("button", { name: "Run" }).click();
+  await panel.getByRole("button", { name: "Back to the adventure" }).click();
+  await expect(page.locator("#world")).toBeFocused();
+});
+
+test("a missing fullscreen API and unavailable audio leave exploration playable", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Element.prototype, "requestFullscreen", { configurable: true, value: undefined });
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: class {
+        state = "suspended";
+        resume() {
+          document.documentElement.dataset.audioResumed = "yes";
+          return Promise.resolve();
+        }
+        createOscillator() { throw new Error("Audio output is unavailable"); }
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Enable sound" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-audio-resumed","yes");
+  await page.getByRole("button", { name: "Expand game" }).click();
+  await expect(page.locator("#toast")).toContainText("Fullscreen isn’t available");
+  const { y } = (await readSave(page)).player;
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(async () => (await readSave(page)).player.y).toBe(y + 1);
+});

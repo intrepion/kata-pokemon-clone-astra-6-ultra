@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GameEngine, type SpeciesId } from "./game";
+import { icon, ball } from "./icons";
 
 function sequence(...values: number[]): () => number {
   let index = 0;
@@ -332,4 +333,80 @@ describe("save recovery", () => {
     save.badge = true;
     expect(new GameEngine(save).state.badge).toBe(false);
   });
+});
+
+describe("edge cases in the meadow", () => {
+  it("handles rare encounters and never replaces an active opponent", () => {
+    for (const [roll, expected] of [
+      [0.85, "eevee"], [0.92, "charmander"],
+      [0.96, "squirtle"], [0.99, "bulbasaur"],
+    ] as const) {
+      const game = wildBattle(sequence(roll, 0.9));
+      const enemy = game.state.battle?.enemy;
+      expect(enemy).toMatchObject({ speciesId: expected, level: 6 });
+      game.encounter();
+      expect(game.state.battle?.enemy).toBe(enemy);
+    }
+    expect(wildBattle(sequence(Number.NaN, 0.9)).state.battle?.enemy.level).toBe(6);
+  });
+
+  it("recovers missing save counters and ignores nonexistent actions", () => {
+    const fresh = new GameEngine();
+    const restored = new GameEngine({
+      ...fresh.state,
+      inventory: null,
+      stats: null,
+      seen: null,
+      collection: undefined,
+      player: { ...fresh.state.player, steps: "unknown" },
+    });
+    expect(restored.state.inventory).toEqual({ pokeballs: 12, potions: 4 });
+    expect(restored.state.stats).toEqual({ caught: 0, won: 0 });
+    expect(restored.state.seen).toEqual(["bulbasaur"]);
+    expect(restored.state.player.steps).toBe(0);
+    const old = restored.serialize();
+    restored.catchPokemon();
+    restored.flee();
+    restored.switchPartner("missing");
+    expect(restored.serialize()).toBe(old);
+  });
+
+  it("rejects an unavailable move, empty potions, and a fainted replacement", () => {
+    const game = wildBattle();
+    const leader = game.state.party[0];
+    game.state.party.push({ ...leader, uid: "fainted-friend", speciesId: "pidgey", hp: 0 });
+    game.state.inventory.potions = 0;
+    const battle = game.state.battle!;
+    game.attack(99);
+    expect(battle.turn).toBe(1);
+    game.usePotion();
+    expect(battle.log).toMatch(/No potions left/);
+    game.switchPartner("fainted-friend");
+    expect(game.state.party[0]).toBe(leader);
+    expect(battle.log).toMatch(/needs a rest/);
+    game.flee();
+    const result = game.serialize();
+    game.usePotion();
+    game.switchPartner("fainted-friend");
+    expect(game.serialize()).toBe(result);
+  });
+
+  it("caps experience at the final level while still awarding the win", () => {
+    const game = wildBattle();
+    const leader = game.state.party[0];
+    leader.level = 50;
+    leader.xp = 597;
+    game.state.battle!.enemy.hp = 1;
+    game.attack(0);
+    expect(game.state.battle?.result).toBe("won");
+    expect(leader.level).toBe(50);
+    expect(leader.xp).toBe(599);
+    expect(game.state.stats.won).toBe(1);
+  });
+});
+
+it("uses the default icon dimensions and a safe fallback drawing", () => {
+  expect(icon("retired-icon")).toBe(icon("sparkles", 20));
+  expect(icon("retired-icon")).toContain('aria-hidden="true"');
+  expect(ball()).toBe(ball(22));
 });
